@@ -1,5 +1,18 @@
+-- hardened: per-component failure isolation
+local initFailures = {}
 local run = function(func)
-	func()
+	local ok, err = pcall(func)
+	if not ok then
+		table.insert(initFailures, 'module: '..tostring(err))
+	end
+end
+local function safe(name, func)
+	local ok, res = pcall(func)
+	if ok and res ~= nil then
+		return res
+	end
+	table.insert(initFailures, name..(ok and ': nil' or ': '..tostring(res)))
+	return nil
 end
 local cloneref = cloneref or function(obj)
 	return obj
@@ -73,7 +86,7 @@ local function addBlur(parent)
 	blur.Size = UDim2.new(1, 89, 1, 52)
 	blur.Position = UDim2.fromOffset(-48, -31)
 	blur.BackgroundTransparency = 1
-	blur.Image = getcustomasset('newvape/assets/new/blur.png')
+	blur.Image = getcustomasset('yourvape/assets/new/blur.png')
 	blur.ScaleType = Enum.ScaleType.Slice
 	blur.SliceCenter = Rect.new(52, 31, 261, 502)
 	blur.Parent = parent
@@ -643,14 +656,36 @@ end)
 entitylib.start()
 
 run(function()
-	local KnitInit, Knit
-	repeat
-		KnitInit, Knit = pcall(function()
-			return debug.getupvalue(require(lplr.PlayerScripts.TS.knit).setup, 9)
+	local function isKnit(v)
+		return type(v) == 'table' and select(2, pcall(function()
+			return type(v.Controllers) == 'table' and type(v.Start) == 'function'
+		end)) == true
+	end
+	local function findKnit()
+		local ok, setup = pcall(function()
+			return require(lplr.PlayerScripts.TS.knit).setup
 		end)
-		if KnitInit then break end
-		task.wait()
-	until KnitInit
+		if not ok or type(setup) ~= 'function' then return nil end
+		local ok9, v9 = pcall(debug.getupvalue, setup, 9)
+		if ok9 and isKnit(v9) then return v9 end
+		local okAll, ups = pcall(debug.getupvalues, setup)
+		if okAll and type(ups) == 'table' then
+			for _, v in ups do
+				if isKnit(v) then return v end
+			end
+		end
+		return nil
+	end
+	local Knit
+	local knitDeadline = tick() + 30
+	repeat
+		Knit = findKnit()
+		if Knit then break end
+		task.wait(0.1)
+	until tick() > knitDeadline
+	if not Knit then
+		error('Knit not found (TS.knit setup upvalues changed)')
+	end
 
 	if not debug.getupvalue(Knit.Start, 1) then
 		repeat task.wait() until debug.getupvalue(Knit.Start, 1)
@@ -662,26 +697,26 @@ run(function()
 	local OldGet, OldBreak = Client.Get
 
 	bedwars = setmetatable({
-		AbilityController = Flamework.resolveDependency('@easy-games/game-core:client/controllers/ability/ability-controller@AbilityController'),
-		AnimationType = require(replicatedStorage.TS.animation['animation-type']).AnimationType,
-		AnimationUtil = require(replicatedStorage['rbxts_include']['node_modules']['@easy-games']['game-core'].out['shared'].util['animation-util']).AnimationUtil,
-		AppController = require(replicatedStorage['rbxts_include']['node_modules']['@easy-games']['game-core'].out.client.controllers['app-controller']).AppController,
-		BedBreakEffectMeta = require(replicatedStorage.TS.locker['bed-break-effect']['bed-break-effect-meta']).BedBreakEffectMeta,
-		BedwarsKitMeta = require(replicatedStorage.TS.games.bedwars.kit['bedwars-kit-meta']).BedwarsKitMeta,
-		BlockBreaker = Knit.Controllers.BlockBreakController.blockBreaker,
-		BlockController = require(replicatedStorage['rbxts_include']['node_modules']['@easy-games']['block-engine'].out).BlockEngine,
-		BlockEngine = require(lplr.PlayerScripts.TS.lib['block-engine']['client-block-engine']).ClientBlockEngine,
-		BlockPlacer = require(replicatedStorage['rbxts_include']['node_modules']['@easy-games']['block-engine'].out.client.placement['block-placer']).BlockPlacer,
-		BowConstantsTable = debug.getupvalue(Knit.Controllers.ProjectileController.enableBeam, 8),
-		ClickHold = require(replicatedStorage['rbxts_include']['node_modules']['@easy-games']['game-core'].out.client.ui.lib.util['click-hold']).ClickHold,
-		Client = Client,
-		ClientConstructor = require(replicatedStorage['rbxts_include']['node_modules']['@rbxts'].net.out.client),
-		ClientDamageBlock = require(replicatedStorage['rbxts_include']['node_modules']['@easy-games']['block-engine'].out.shared.remotes).BlockEngineRemotes.Client,
-		CombatConstant = require(replicatedStorage.TS.combat['combat-constant']).CombatConstant,
-		DamageIndicator = Knit.Controllers.DamageIndicatorController.spawnDamageIndicator,
-		DefaultKillEffect = require(lplr.PlayerScripts.TS.controllers.game.locker['kill-effect'].effects['default-kill-effect']),
-		EmoteType = require(replicatedStorage.TS.locker.emote['emote-type']).EmoteType,
-		GameAnimationUtil = require(replicatedStorage.TS.animation['animation-util']).GameAnimationUtil,
+		AbilityController = safe('bedwars.AbilityController', function() return Flamework.resolveDependency('@easy-games/game-core:client/controllers/ability/ability-controller@AbilityController') end),
+		AnimationType = safe('bedwars.AnimationType', function() return require(replicatedStorage.TS.animation['animation-type']).AnimationType end),
+		AnimationUtil = safe('bedwars.AnimationUtil', function() return require(replicatedStorage['rbxts_include']['node_modules']['@easy-games']['game-core'].out['shared'].util['animation-util']).AnimationUtil end),
+		AppController = safe('bedwars.AppController', function() return require(replicatedStorage['rbxts_include']['node_modules']['@easy-games']['game-core'].out.client.controllers['app-controller']).AppController end),
+		BedBreakEffectMeta = safe('bedwars.BedBreakEffectMeta', function() return require(replicatedStorage.TS.locker['bed-break-effect']['bed-break-effect-meta']).BedBreakEffectMeta end),
+		BedwarsKitMeta = safe('bedwars.BedwarsKitMeta', function() return require(replicatedStorage.TS.games.bedwars.kit['bedwars-kit-meta']).BedwarsKitMeta end),
+		BlockBreaker = safe('bedwars.BlockBreaker', function() return Knit.Controllers.BlockBreakController.blockBreaker end),
+		BlockController = safe('bedwars.BlockController', function() return require(replicatedStorage['rbxts_include']['node_modules']['@easy-games']['block-engine'].out).BlockEngine end),
+		BlockEngine = safe('bedwars.BlockEngine', function() return require(lplr.PlayerScripts.TS.lib['block-engine']['client-block-engine']).ClientBlockEngine end),
+		BlockPlacer = safe('bedwars.BlockPlacer', function() return require(replicatedStorage['rbxts_include']['node_modules']['@easy-games']['block-engine'].out.client.placement['block-placer']).BlockPlacer end),
+		BowConstantsTable = safe('bedwars.BowConstantsTable', function() return debug.getupvalue(Knit.Controllers.ProjectileController.enableBeam, 8) end),
+		ClickHold = safe('bedwars.ClickHold', function() return require(replicatedStorage['rbxts_include']['node_modules']['@easy-games']['game-core'].out.client.ui.lib.util['click-hold']).ClickHold end),
+		Client = safe('bedwars.Client', function() return Client end),
+		ClientConstructor = safe('bedwars.ClientConstructor', function() return require(replicatedStorage['rbxts_include']['node_modules']['@rbxts'].net.out.client) end),
+		ClientDamageBlock = safe('bedwars.ClientDamageBlock', function() return require(replicatedStorage['rbxts_include']['node_modules']['@easy-games']['block-engine'].out.shared.remotes).BlockEngineRemotes.Client end),
+		CombatConstant = safe('bedwars.CombatConstant', function() return require(replicatedStorage.TS.combat['combat-constant']).CombatConstant end),
+		DamageIndicator = safe('bedwars.DamageIndicator', function() return Knit.Controllers.DamageIndicatorController.spawnDamageIndicator end),
+		DefaultKillEffect = safe('bedwars.DefaultKillEffect', function() return require(lplr.PlayerScripts.TS.controllers.game.locker['kill-effect'].effects['default-kill-effect']) end),
+		EmoteType = safe('bedwars.EmoteType', function() return require(replicatedStorage.TS.locker.emote['emote-type']).EmoteType end),
+		GameAnimationUtil = safe('bedwars.GameAnimationUtil', function() return require(replicatedStorage.TS.animation['animation-util']).GameAnimationUtil end),
 		getIcon = function(item, showinv)
 			local itemmeta = bedwars.ItemMeta[item.itemType]
 			return itemmeta and showinv and itemmeta.image or ''
@@ -695,30 +730,30 @@ run(function()
 				armor = {}
 			}
 		end,
-		HudAliveCount = require(lplr.PlayerScripts.TS.controllers.global['top-bar'].ui.game['hud-alive-player-counts']).HudAlivePlayerCounts,
-		ItemMeta = debug.getupvalue(require(replicatedStorage.TS.item['item-meta']).getItemMeta, 1),
-		KillEffectMeta = require(replicatedStorage.TS.locker['kill-effect']['kill-effect-meta']).KillEffectMeta,
-		KillFeedController = Flamework.resolveDependency('client/controllers/game/kill-feed/kill-feed-controller@KillFeedController'),
-		Knit = Knit,
-		KnockbackUtil = require(replicatedStorage.TS.damage['knockback-util']).KnockbackUtil,
-		MageKitUtil = require(replicatedStorage.TS.games.bedwars.kit.kits.mage['mage-kit-util']).MageKitUtil,
-		NametagController = Knit.Controllers.NametagController,
-		PartyController = Flamework.resolveDependency('@easy-games/lobby:client/controllers/party-controller@PartyController'),
-		ProjectileMeta = require(replicatedStorage.TS.projectile['projectile-meta']).ProjectileMeta,
-		QueryUtil = require(replicatedStorage['rbxts_include']['node_modules']['@easy-games']['game-core'].out).GameQueryUtil,
-		QueueCard = require(lplr.PlayerScripts.TS.controllers.global.queue.ui['queue-card']).QueueCard,
-		QueueMeta = require(replicatedStorage.TS.game['queue-meta']).QueueMeta,
-		Roact = require(replicatedStorage['rbxts_include']['node_modules']['@rbxts']['roact'].src),
-		RuntimeLib = require(replicatedStorage['rbxts_include'].RuntimeLib),
-		SoundList = require(replicatedStorage.TS.sound['game-sound']).GameSound,
-		SoundManager = require(replicatedStorage['rbxts_include']['node_modules']['@easy-games']['game-core'].out).SoundManager,
-		Store = require(lplr.PlayerScripts.TS.ui.store).ClientStore,
-		TeamUpgradeMeta = debug.getupvalue(require(replicatedStorage.TS.games.bedwars['team-upgrade']['team-upgrade-meta']).getTeamUpgradeMetaForQueue, 6),
-		UILayers = require(replicatedStorage['rbxts_include']['node_modules']['@easy-games']['game-core'].out).UILayers,
-		VisualizerUtils = require(lplr.PlayerScripts.TS.lib.visualizer['visualizer-utils']).VisualizerUtils,
-		WeldTable = require(replicatedStorage.TS.util['weld-util']).WeldUtil,
-		WinEffectMeta = require(replicatedStorage.TS.locker['win-effect']['win-effect-meta']).WinEffectMeta,
-		ZapNetworking = require(lplr.PlayerScripts.TS.lib.network)
+		HudAliveCount = safe('bedwars.HudAliveCount', function() return require(lplr.PlayerScripts.TS.controllers.global['top-bar'].ui.game['hud-alive-player-counts']).HudAlivePlayerCounts end),
+		ItemMeta = safe('bedwars.ItemMeta', function() return debug.getupvalue(require(replicatedStorage.TS.item['item-meta']).getItemMeta, 1) end),
+		KillEffectMeta = safe('bedwars.KillEffectMeta', function() return require(replicatedStorage.TS.locker['kill-effect']['kill-effect-meta']).KillEffectMeta end),
+		KillFeedController = safe('bedwars.KillFeedController', function() return Flamework.resolveDependency('client/controllers/game/kill-feed/kill-feed-controller@KillFeedController') end),
+		Knit = safe('bedwars.Knit', function() return Knit end),
+		KnockbackUtil = safe('bedwars.KnockbackUtil', function() return require(replicatedStorage.TS.damage['knockback-util']).KnockbackUtil end),
+		MageKitUtil = safe('bedwars.MageKitUtil', function() return require(replicatedStorage.TS.games.bedwars.kit.kits.mage['mage-kit-util']).MageKitUtil end),
+		NametagController = safe('bedwars.NametagController', function() return Knit.Controllers.NametagController end),
+		PartyController = safe('bedwars.PartyController', function() return Flamework.resolveDependency('@easy-games/lobby:client/controllers/party-controller@PartyController') end),
+		ProjectileMeta = safe('bedwars.ProjectileMeta', function() return require(replicatedStorage.TS.projectile['projectile-meta']).ProjectileMeta end),
+		QueryUtil = safe('bedwars.QueryUtil', function() return require(replicatedStorage['rbxts_include']['node_modules']['@easy-games']['game-core'].out).GameQueryUtil end),
+		QueueCard = safe('bedwars.QueueCard', function() return require(lplr.PlayerScripts.TS.controllers.global.queue.ui['queue-card']).QueueCard end),
+		QueueMeta = safe('bedwars.QueueMeta', function() return require(replicatedStorage.TS.game['queue-meta']).QueueMeta end),
+		Roact = safe('bedwars.Roact', function() return require(replicatedStorage['rbxts_include']['node_modules']['@rbxts']['roact'].src) end),
+		RuntimeLib = safe('bedwars.RuntimeLib', function() return require(replicatedStorage['rbxts_include'].RuntimeLib) end),
+		SoundList = safe('bedwars.SoundList', function() return require(replicatedStorage.TS.sound['game-sound']).GameSound end),
+		SoundManager = safe('bedwars.SoundManager', function() return require(replicatedStorage['rbxts_include']['node_modules']['@easy-games']['game-core'].out).SoundManager end),
+		Store = safe('bedwars.Store', function() return require(lplr.PlayerScripts.TS.ui.store).ClientStore end),
+		TeamUpgradeMeta = safe('bedwars.TeamUpgradeMeta', function() return debug.getupvalue(require(replicatedStorage.TS.games.bedwars['team-upgrade']['team-upgrade-meta']).getTeamUpgradeMetaForQueue, 6) end),
+		UILayers = safe('bedwars.UILayers', function() return require(replicatedStorage['rbxts_include']['node_modules']['@easy-games']['game-core'].out).UILayers end),
+		VisualizerUtils = safe('bedwars.VisualizerUtils', function() return require(lplr.PlayerScripts.TS.lib.visualizer['visualizer-utils']).VisualizerUtils end),
+		WeldTable = safe('bedwars.WeldTable', function() return require(replicatedStorage.TS.util['weld-util']).WeldUtil end),
+		WinEffectMeta = safe('bedwars.WinEffectMeta', function() return require(replicatedStorage.TS.locker['win-effect']['win-effect-meta']).WinEffectMeta end),
+		ZapNetworking = safe('bedwars.ZapNetworking', function() return require(lplr.PlayerScripts.TS.lib.network) end)
 	}, {
 		__index = function(self, ind)
 			rawset(self, ind, Knit.Controllers[ind])
@@ -727,36 +762,36 @@ run(function()
 	})
 
 	local remoteNames = {
-		AfkStatus = debug.getproto(Knit.Controllers.AfkController.KnitStart, 1),
-		AttackEntity = Knit.Controllers.SwordController.sendServerRequest,
-		BeePickup = Knit.Controllers.BeeNetController.trigger,
-		CannonAim = debug.getproto(Knit.Controllers.CannonController.startAiming, 5),
-		CannonLaunch = Knit.Controllers.CannonHandController.launchSelf,
-		ConsumeBattery = debug.getproto(Knit.Controllers.BatteryController.onKitLocalActivated, 1),
-		ConsumeItem = debug.getproto(Knit.Controllers.ConsumeController.onEnable, 1),
-		ConsumeSoul = Knit.Controllers.GrimReaperController.consumeSoul,
-		ConsumeTreeOrb = debug.getproto(Knit.Controllers.EldertreeController.createTreeOrbInteraction, 1),
-		DepositPinata = debug.getproto(debug.getproto(Knit.Controllers.PiggyBankController.KnitStart, 2), 5),
-		DragonBreath = debug.getproto(Knit.Controllers.VoidDragonController.onKitLocalActivated, 5),
-		DragonEndFly = debug.getproto(Knit.Controllers.VoidDragonController.flapWings, 1),
-		DragonFly = Knit.Controllers.VoidDragonController.flapWings,
-		DropItem = Knit.Controllers.ItemDropController.dropItemInHand,
-		EquipItem = debug.getproto(require(replicatedStorage.TS.entity.entities['inventory-entity']).InventoryEntity.equipItem, 3),
-		FireProjectile = debug.getupvalue(Knit.Controllers.ProjectileController.launchProjectileWithValues, 2),
-		GroundHit = Knit.Controllers.FallDamageController.KnitStart,
-		GuitarHeal = Knit.Controllers.GuitarController.performHeal,
-		HannahKill = debug.getproto(Knit.Controllers.HannahController.registerExecuteInteractions, 1),
-		HarvestCrop = debug.getproto(debug.getproto(Knit.Controllers.CropController.KnitStart, 4), 1),
-		KaliyahPunch = debug.getproto(Knit.Controllers.DragonSlayerController.onKitLocalActivated, 1),
-		MageSelect = debug.getproto(Knit.Controllers.MageController.registerTomeInteraction, 1),
-		MinerDig = debug.getproto(Knit.Controllers.MinerController.setupMinerPrompts, 1),
-		PickupItem = Knit.Controllers.ItemDropController.checkForPickup,
-		PickupMetal = debug.getproto(Knit.Controllers.HiddenMetalController.onKitLocalActivated, 4),
-		ReportPlayer = require(lplr.PlayerScripts.TS.controllers.global.report['report-controller']).default.reportPlayer,
-		ResetCharacter = debug.getproto(Knit.Controllers.ResetController.createBindable, 1),
-		SpawnRaven = debug.getproto(Knit.Controllers.RavenController.KnitStart, 1),
-		SummonerClawAttack = Knit.Controllers.SummonerClawHandController.attack,
-		WarlockTarget = debug.getproto(Knit.Controllers.WarlockStaffController.KnitStart, 2)
+		AfkStatus = safe('remote:AfkStatus', function() return debug.getproto(Knit.Controllers.AfkController.KnitStart, 1) end),
+		AttackEntity = safe('remote:AttackEntity', function() return Knit.Controllers.SwordController.sendServerRequest end),
+		BeePickup = safe('remote:BeePickup', function() return Knit.Controllers.BeeNetController.trigger end),
+		CannonAim = safe('remote:CannonAim', function() return debug.getproto(Knit.Controllers.CannonController.startAiming, 5) end),
+		CannonLaunch = safe('remote:CannonLaunch', function() return Knit.Controllers.CannonHandController.launchSelf end),
+		ConsumeBattery = safe('remote:ConsumeBattery', function() return debug.getproto(Knit.Controllers.BatteryController.onKitLocalActivated, 1) end),
+		ConsumeItem = safe('remote:ConsumeItem', function() return debug.getproto(Knit.Controllers.ConsumeController.onEnable, 1) end),
+		ConsumeSoul = safe('remote:ConsumeSoul', function() return Knit.Controllers.GrimReaperController.consumeSoul end),
+		ConsumeTreeOrb = safe('remote:ConsumeTreeOrb', function() return debug.getproto(Knit.Controllers.EldertreeController.createTreeOrbInteraction, 1) end),
+		DepositPinata = safe('remote:DepositPinata', function() return debug.getproto(debug.getproto(Knit.Controllers.PiggyBankController.KnitStart, 2), 5) end),
+		DragonBreath = safe('remote:DragonBreath', function() return debug.getproto(Knit.Controllers.VoidDragonController.onKitLocalActivated, 5) end),
+		DragonEndFly = safe('remote:DragonEndFly', function() return debug.getproto(Knit.Controllers.VoidDragonController.flapWings, 1) end),
+		DragonFly = safe('remote:DragonFly', function() return Knit.Controllers.VoidDragonController.flapWings end),
+		DropItem = safe('remote:DropItem', function() return Knit.Controllers.ItemDropController.dropItemInHand end),
+		EquipItem = safe('remote:EquipItem', function() return debug.getproto(require(replicatedStorage.TS.entity.entities['inventory-entity']).InventoryEntity.equipItem, 3) end),
+		FireProjectile = safe('remote:FireProjectile', function() return debug.getupvalue(Knit.Controllers.ProjectileController.launchProjectileWithValues, 2) end),
+		GroundHit = safe('remote:GroundHit', function() return Knit.Controllers.FallDamageController.KnitStart end),
+		GuitarHeal = safe('remote:GuitarHeal', function() return Knit.Controllers.GuitarController.performHeal end),
+		HannahKill = safe('remote:HannahKill', function() return debug.getproto(Knit.Controllers.HannahController.registerExecuteInteractions, 1) end),
+		HarvestCrop = safe('remote:HarvestCrop', function() return debug.getproto(debug.getproto(Knit.Controllers.CropController.KnitStart, 4), 1) end),
+		KaliyahPunch = safe('remote:KaliyahPunch', function() return debug.getproto(Knit.Controllers.DragonSlayerController.onKitLocalActivated, 1) end),
+		MageSelect = safe('remote:MageSelect', function() return debug.getproto(Knit.Controllers.MageController.registerTomeInteraction, 1) end),
+		MinerDig = safe('remote:MinerDig', function() return debug.getproto(Knit.Controllers.MinerController.setupMinerPrompts, 1) end),
+		PickupItem = safe('remote:PickupItem', function() return Knit.Controllers.ItemDropController.checkForPickup end),
+		PickupMetal = safe('remote:PickupMetal', function() return debug.getproto(Knit.Controllers.HiddenMetalController.onKitLocalActivated, 4) end),
+		ReportPlayer = safe('remote:ReportPlayer', function() return require(lplr.PlayerScripts.TS.controllers.global.report['report-controller']).default.reportPlayer end),
+		ResetCharacter = safe('remote:ResetCharacter', function() return debug.getproto(Knit.Controllers.ResetController.createBindable, 1) end),
+		SpawnRaven = safe('remote:SpawnRaven', function() return debug.getproto(Knit.Controllers.RavenController.KnitStart, 1) end),
+		SummonerClawAttack = safe('remote:SummonerClawAttack', function() return Knit.Controllers.SummonerClawHandController.attack end),
+		WarlockTarget = safe('remote:WarlockTarget', function() return debug.getproto(Knit.Controllers.WarlockStaffController.KnitStart, 2) end)
 	}
 
 	local function dumpRemote(tab)
@@ -771,14 +806,23 @@ run(function()
 	end
 
 	for i, v in remoteNames do
-		local remote = dumpRemote(debug.getconstants(v))
+		local ok, remote = pcall(function()
+			return dumpRemote(debug.getconstants(v))
+		end)
+		remote = ok and remote or ''
 		if remote == '' then
-			notif('Vape', 'Failed to grab remote ('..i..')', 10, 'alert')
+			table.insert(initFailures, 'remote:'..i..': name not in constants')
 		end
 		remotes[i] = remote
 	end
+	for _, name in initFailures do
+		local r = name:match('^remote:(%w+):')
+		if r and remotes[r] == nil then
+			remotes[r] = ''
+		end
+	end
 
-	OldBreak = bedwars.BlockController.isBlockBreakable
+	OldBreak = bedwars.BlockController and bedwars.BlockController.isBlockBreakable
 
 	Client.Get = function(self, remoteName)
 		local call = OldGet(self, remoteName)
@@ -815,6 +859,7 @@ run(function()
 		return call
 	end
 
+	if OldBreak then
 	bedwars.BlockController.isBlockBreakable = function(self, breakTable, plr)
 		local obj = bedwars.BlockController:getStore():getBlockAt(breakTable.blockPosition)
 
@@ -828,9 +873,12 @@ run(function()
 
 		return OldBreak(self, breakTable, plr)
 	end
+	end
 
 	local cache, blockhealthbar = {}, {blockHealth = -1, breakingBlockPosition = Vector3.zero}
-	store.blockPlacer = bedwars.BlockPlacer.new(bedwars.BlockEngine, 'wool_white')
+	store.blockPlacer = safe('blockPlacer', function()
+		return bedwars.BlockPlacer.new(bedwars.BlockEngine, 'wool_white')
+	end)
 
 	local function getBlockHealth(block, blockpos)
 		local blockdata = bedwars.BlockController:getStore():getBlockData(blockpos)
@@ -1037,6 +1085,7 @@ run(function()
 		end)
 	end
 
+	pcall(function()
 	vape:Clean(bedwars.ZapNetworking.EntityDamageEventZap.On(function(...)
 		vapeEvents.EntityDamageEvent:Fire({
 			entityInstance = ...,
@@ -1049,8 +1098,10 @@ run(function()
 			disableDamageHighlight = select(13, ...)
 		})
 	end))
+	end)
 
 	for _, event in {'PlaceBlockEvent', 'BreakBlockEvent'} do
+		pcall(function()
 		vape:Clean(bedwars.ZapNetworking[event..'Zap'].On(function(...)
 			local data = {
 				blockRef = {
@@ -1067,6 +1118,7 @@ run(function()
 			end
 			vapeEvents[event]:Fire(data)
 		end))
+		end)
 	end
 
 	store.blocks = collection('block', gui)
@@ -1174,8 +1226,12 @@ run(function()
 
 	vape:Clean(function()
 		Client.Get = OldGet
-		bedwars.BlockController.isBlockBreakable = OldBreak
-		store.blockPlacer:disable()
+		if OldBreak then
+			bedwars.BlockController.isBlockBreakable = OldBreak
+		end
+		if store.blockPlacer then
+			store.blockPlacer:disable()
+		end
 		for _, v in vapeEvents do
 			v:Destroy()
 		end
@@ -6356,7 +6412,7 @@ run(function()
 		close.Position = UDim2.new(1, -35, 0, 9)
 		close.BackgroundColor3 = Color3.new(1, 1, 1)
 		close.BackgroundTransparency = 1
-		close.Image = getcustomasset('newvape/assets/new/close.png')
+		close.Image = getcustomasset('yourvape/assets/new/close.png')
 		close.ImageColor3 = color.Light(uipallet.Text, 0.2)
 		close.ImageTransparency = 0.5
 		close.AutoButtonColor = false
@@ -6470,7 +6526,7 @@ run(function()
 		searchicon.Size = UDim2.fromOffset(14, 14)
 		searchicon.Position = UDim2.new(1, -26, 0, 8)
 		searchicon.BackgroundTransparency = 1
-		searchicon.Image = getcustomasset('newvape/assets/new/search.png')
+		searchicon.Image = getcustomasset('yourvape/assets/new/search.png')
 		searchicon.ImageColor3 = color.Light(uipallet.Main, 0.37)
 		searchicon.Parent = searchbkg
 		local children = Instance.new('ScrollingFrame')
@@ -6611,7 +6667,7 @@ run(function()
 		textbuttonicon.Position = UDim2.fromScale(0.5, 0.5)
 		textbuttonicon.AnchorPoint = Vector2.new(0.5, 0.5)
 		textbuttonicon.BackgroundTransparency = 1
-		textbuttonicon.Image = getcustomasset('newvape/assets/new/add.png')
+		textbuttonicon.Image = getcustomasset('yourvape/assets/new/add.png')
 		textbuttonicon.ImageColor3 = Color3.fromHSV(0.46, 0.96, 0.52)
 		textbuttonicon.Parent = textbutton
 		local childrenlist = Instance.new('Frame')
@@ -6704,7 +6760,7 @@ run(function()
 			close.Position = UDim2.new(1, -23, 0, 6)
 			close.BackgroundColor3 = Color3.new(1, 1, 1)
 			close.BackgroundTransparency = 1
-			close.Image = getcustomasset('newvape/assets/new/closemini.png')
+			close.Image = getcustomasset('yourvape/assets/new/closemini.png')
 			close.ImageColor3 = color.Light(uipallet.Text, 0.2)
 			close.ImageTransparency = 0.5
 			close.AutoButtonColor = false
@@ -7170,7 +7226,7 @@ run(function()
 						Size = UDim2.new(1, 89, 1, 52),
 						Position = UDim2.fromOffset(-48, -31),
 						BackgroundTransparency = 1,
-						Image = getcustomasset('newvape/assets/new/blur.png'),
+						Image = getcustomasset('yourvape/assets/new/blur.png'),
 						ScaleType = Enum.ScaleType.Slice,
 						SliceCenter = Rect.new(52, 31, 261, 502)
 					}),
@@ -8491,3 +8547,11 @@ run(function()
 	})
 end)
 	
+
+task.delay(3, function()
+	if #initFailures == 0 then return end
+	for _, v in initFailures do
+		warn('[vape] '..v)
+	end
+	pcall(vape.CreateNotification, vape, 'Vape', #initFailures..' component(s) failed to load after a BedWars update, see F9 console', 15, 'alert')
+end)
