@@ -827,6 +827,28 @@ run(function()
 	Client.Get = function(self, remoteName)
 		local call = OldGet(self, remoteName)
 
+		-- AttackEntity not resolved from constants: learn it from the first real sword hit (payload shape)
+		if (remotes.AttackEntity == nil or remotes.AttackEntity == '') and type(remoteName) == 'string' and type(call) == 'table' and call.SendToServer then
+			return setmetatable({
+				SendToServer = function(_, data, ...)
+					if type(data) == 'table' and data.entityInstance ~= nil and data.weapon ~= nil and type(data.validate) == 'table' then
+						remotes.AttackEntity = remoteName
+					end
+					return call:SendToServer(data, ...)
+				end
+			}, {
+				__index = function(_, key)
+					local v = call[key]
+					if type(v) == 'function' then
+						return function(_, ...)
+							return v(call, ...)
+						end
+					end
+					return v
+				end
+			})
+		end
+
 		if remoteName == remotes.AttackEntity then
 			return {
 				instance = call.instance,
@@ -2130,10 +2152,60 @@ run(function()
 	local LegitAura = {}
 	local Particles, Boxes = {}, {}
 	local anims, AnimDelay, AnimTween, armC0 = vape.Libraries.auraanims, tick()
-	local AttackRemote = {FireServer = function() end}
-	task.spawn(function()
-		AttackRemote = bedwars.Client:Get(remotes.AttackEntity).instance
-	end)
+	local AttackRemote, AttackRemoteName, AttackRemoteWarned
+	-- resolved lazily: remotes.AttackEntity can be '' at load and get learned later from a manual hit
+	local function getAttackRemote()
+		local name = remotes.AttackEntity
+		if AttackRemote and AttackRemoteName == name then return AttackRemote end
+		if not name or name == '' then return nil end
+		local ok, inst = pcall(function()
+			return bedwars.Client:Get(name).instance
+		end)
+		if ok and typeof(inst) == 'Instance' then
+			AttackRemote, AttackRemoteName = inst, name
+			return inst
+		end
+		return nil
+	end
+	local function fireAttack(payload)
+		local remote = getAttackRemote()
+		if not remote then
+			if not AttackRemoteWarned then
+				AttackRemoteWarned = true
+				notif('Killaura', 'Attack remote not resolved. Hit any player once manually, then it works.', 8, 'alert')
+			end
+			return
+		end
+		if remote:IsA('RemoteFunction') then
+			task.spawn(remote.InvokeServer, remote, payload)
+		else
+			remote:FireServer(payload)
+		end
+	end
+
+	-- the swing-effect hook swaps the Knit upvalue for a proxy; find it by identity, never by fixed index
+	local knitPatches = {}
+	local function findKnitUpvalue(fn)
+		if type(fn) ~= 'function' or not bedwars.Knit then return nil end
+		local ok, ups = pcall(debug.getupvalues, fn)
+		if not ok or type(ups) ~= 'table' then return nil end
+		for i, v in ups do
+			if rawequal(v, bedwars.Knit) then return i end
+		end
+		return nil
+	end
+	local function patchKnitUpvalue(fn, replacement)
+		local idx = findKnitUpvalue(fn)
+		if idx and pcall(debug.setupvalue, fn, idx, replacement) then
+			table.insert(knitPatches, {fn, idx})
+		end
+	end
+	local function restoreKnitUpvalues()
+		for _, v in knitPatches do
+			pcall(debug.setupvalue, v[1], v[2], bedwars.Knit)
+		end
+		table.clear(knitPatches)
+	end
 
 	local function getAttackData()
 		if Mouse.Enabled then
@@ -2170,8 +2242,9 @@ run(function()
 				end
 
 				if Animation.Enabled and not (identifyexecutor and table.find({'Argon', 'Delta'}, ({identifyexecutor()})[1])) then
-					local fake = {
-						Controllers = {
+					-- proxy falls through to the real Knit for every controller except the viewmodel
+					local fake = setmetatable({
+						Controllers = setmetatable({
 							ViewmodelController = {
 								isVisible = function()
 									return not Attacking
@@ -2182,10 +2255,13 @@ run(function()
 									end
 								end
 							}
-						}
-					}
-					debug.setupvalue(oldSwing or bedwars.SwordController.playSwordEffect, 6, fake)
-					debug.setupvalue(bedwars.ScytheController.playLocalAnimation, 3, fake)
+						}, {__index = bedwars.Knit and bedwars.Knit.Controllers})
+					}, {__index = bedwars.Knit})
+					restoreKnitUpvalues()
+					patchKnitUpvalue(oldSwing or bedwars.SwordController.playSwordEffect, fake)
+					if bedwars.ScytheController then
+						patchKnitUpvalue(bedwars.ScytheController.playLocalAnimation, fake)
+					end
 
 					task.spawn(function()
 						local started = false
@@ -2260,12 +2336,15 @@ run(function()
 								if not Attacking then
 									Attacking = true
 									store.KillauraTarget = v
-									if not Swing.Enabled and AnimDelay < tick() and not LegitAura.Enabled then
+									if not Swing.Enabled and AnimDelay < tick() and not LegitAura.Enabled and meta and meta.sword then
 										AnimDelay = tick() + (meta.sword.respectAttackSpeedForEffects and meta.sword.attackSpeed or math.max(ChargeTime.Value, 0.11))
-										bedwars.SwordController:playSwordEffect(meta, false)
-										if meta.displayName:find(' Scythe') then
-											bedwars.ScytheController:playLocalAnimation()
-										end
+										-- cosmetic only: a broken effect must never stop the attack below
+										pcall(function()
+											bedwars.SwordController:playSwordEffect(meta, false)
+											if meta.displayName and meta.displayName:find(' Scythe') then
+												bedwars.ScytheController:playLocalAnimation()
+											end
+										end)
 
 										if vape.ThreadFix then
 											setthreadidentity(8)
@@ -2289,7 +2368,7 @@ run(function()
 										AnimDelay = tick()
 									end
 
-									AttackRemote:FireServer({
+									fireAttack({
 										weapon = sword.tool,
 										chargedAttack = {chargeRatio = 0},
 										lastSwingServerTimeDelta = 0.5,
@@ -2342,8 +2421,7 @@ run(function()
 						lplr.PlayerGui.MobileUI['2'].Visible = true
 					end)
 				end
-				debug.setupvalue(oldSwing or bedwars.SwordController.playSwordEffect, 6, bedwars.Knit)
-				debug.setupvalue(bedwars.ScytheController.playLocalAnimation, 3, bedwars.Knit)
+				restoreKnitUpvalues()
 				Attacking = false
 				if armC0 then
 					AnimTween = tweenService:Create(gameCamera.Viewmodel.RightHand.RightWrist, TweenInfo.new(AnimationTween.Enabled and 0.001 or 0.3, Enum.EasingStyle.Exponential), {
