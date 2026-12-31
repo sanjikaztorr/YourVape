@@ -89,6 +89,7 @@ local getcustomassets = {
 	['yourvape/assets/new/guisliderrain.png'] = 'rbxassetid://14368321228',
 	['yourvape/assets/new/guiv4.png'] = 'rbxassetid://14368322199',
 	['yourvape/assets/new/guivape.png'] = 'rbxassetid://14657521312',
+	['yourvape/assets/new/guiminecraft.png'] = 'rbxassetid://14657521312',
 	['yourvape/assets/new/info.png'] = 'rbxassetid://14368324807',
 	['yourvape/assets/new/inventoryicon.png'] = 'rbxassetid://14928011633',
 	['yourvape/assets/new/legit.png'] = 'rbxassetid://14425650534',
@@ -118,6 +119,7 @@ local getcustomassets = {
 	['yourvape/assets/new/textguiicon.png'] = 'rbxassetid://14368355456',
 	['yourvape/assets/new/textv4.png'] = 'rbxassetid://14368357095',
 	['yourvape/assets/new/textvape.png'] = 'rbxassetid://14368358200',
+	['yourvape/assets/new/textminecraft.png'] = 'rbxassetid://14368358200',
 	['yourvape/assets/new/utilityicon.png'] = 'rbxassetid://14368359107',
 	['yourvape/assets/new/vape.png'] = 'rbxassetid://14373395239',
 	['yourvape/assets/new/warning.png'] = 'rbxassetid://14368361552',
@@ -2483,10 +2485,10 @@ function mainapi:CreateGUI()
 	makeDraggable(window)
 	local logo = Instance.new('ImageLabel')
 	logo.Name = 'VapeLogo'
-	logo.Size = UDim2.fromOffset(62, 18)
+	logo.Size = UDim2.fromOffset(108, 18)
 	logo.Position = UDim2.fromOffset(11, 10)
 	logo.BackgroundTransparency = 1
-	logo.Image = getcustomasset('yourvape/assets/new/guivape.png')
+	logo.Image = getcustomasset('yourvape/assets/new/guiminecraft.png')
 	logo.ImageColor3 = select(3, uipallet.Main:ToHSV()) > 0.5 and uipallet.Text or Color3.new(1, 1, 1)
 	logo.Parent = window
 	local logov4 = Instance.new('ImageLabel')
@@ -6352,13 +6354,13 @@ textguicolorcustom = textgui:CreateColorSlider({
 local VapeLabels = {}
 local VapeLogo = Instance.new('ImageLabel')
 VapeLogo.Name = 'Logo'
-VapeLogo.Size = UDim2.fromOffset(80, 21)
-VapeLogo.Position = UDim2.new(1, -142, 0, 3)
+VapeLogo.Size = UDim2.fromOffset(125, 21)
+VapeLogo.Position = UDim2.new(1, -187, 0, 3)
 VapeLogo.BackgroundTransparency = 1
 VapeLogo.BorderSizePixel = 0
 VapeLogo.Visible = false
 VapeLogo.BackgroundColor3 = Color3.new()
-VapeLogo.Image = getcustomasset('yourvape/assets/new/textvape.png')
+VapeLogo.Image = getcustomasset('yourvape/assets/new/textminecraft.png')
 VapeLogo.Parent = textgui.Children
 
 local lastside = textgui.Children.AbsolutePosition.X > (gui.AbsoluteSize.X / 2)
@@ -6699,7 +6701,7 @@ function mainapi:UpdateTextGUI(afterload)
 	if textgui.Button.Enabled then
 		local right = textgui.Children.AbsolutePosition.X > (gui.AbsoluteSize.X / 2)
 		VapeLogo.Visible = textguiwatermark.Enabled
-		VapeLogo.Position = right and UDim2.new(1 / VapeTextScale.Scale, -113, 0, 6) or UDim2.fromOffset(0, 6)
+		VapeLogo.Position = right and UDim2.new(1 / VapeTextScale.Scale, -(VapeLogo.Size.X.Offset + 33), 0, 6) or UDim2.fromOffset(0, 6)
 		VapeLogoShadow.Visible = textguishadow.Enabled
 		VapeLabelCustom.Text = textguibox.Value
 		VapeLabelCustom.FontFace = textguifontcustom.Value
